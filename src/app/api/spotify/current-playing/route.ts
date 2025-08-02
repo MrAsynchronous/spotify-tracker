@@ -1,18 +1,28 @@
 import { getServerSession } from "next-auth"
 import { NextResponse } from "next/server"
 import { authOptions } from "@/lib/auth"
+import { getValidTokenForUser } from "@/lib/spotify-token-manager"
 
 export async function GET() {
   const session = await getServerSession(authOptions)
   
-  if (!session?.accessToken) {
+  if (!session?.spotifyUserId) {
     return NextResponse.json({ error: "Not authenticated" }, { status: 401 })
   }
 
   try {
+    // Get fresh token from database (maintained by cron job)
+    const tokenData = await getValidTokenForUser(session.spotifyUserId)
+    if (!tokenData) {
+      return NextResponse.json({ 
+        error: "Token not available", 
+        details: "Please try again in a moment - tokens are being refreshed automatically" 
+      }, { status: 503 })
+    }
+
     const response = await fetch("https://api.spotify.com/v1/me/player/currently-playing", {
       headers: {
-        "Authorization": `Bearer ${session.accessToken}`
+        "Authorization": `Bearer ${tokenData.access_token}`
       }
     })
 
@@ -21,6 +31,9 @@ export async function GET() {
     }
 
     if (!response.ok) {
+      if (response.status === 401) {
+        console.warn(`⚠️ 401 error for user ${session.spotifyUserId} - token may need refresh`)
+      }
       throw new Error(`Spotify API error: ${response.status}`)
     }
 
